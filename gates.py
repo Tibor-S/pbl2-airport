@@ -16,10 +16,10 @@ GATES: dict[str, dict[str, int]] = {
     "ICN": {"SMALL": 41, "LARGE": 80, "SUPER": 24},
     "KIX": {"SMALL": 2, "LARGE": 32, "SUPER": 4},
     "BKK": {"SMALL": 4, "LARGE": 49, "SUPER": 14},
-    "SIN": {"SMALL": 24, "LARGE": 68, "SUPER": 19},  # SMALL 17-30, LARGE 62-75
+    "SIN": {"SMALL": 24, "LARGE": 68, "SUPER": 19},
     "DXB": {"SMALL": 6, "LARGE": 30, "SUPER": 39},
-    "LHR": {"SMALL": 30, "LARGE": 55, "SUPER": 30},  # ~25-35, ~50-60, ~28-31
-    "ARN": {"SMALL": 28, "LARGE": 6, "SUPER": 1},    # SMALL ~27-30
+    "LHR": {"SMALL": 30, "LARGE": 55, "SUPER": 30},
+    "ARN": {"SMALL": 28, "LARGE": 6, "SUPER": 1},
     "LAX": {"SMALL": 12, "LARGE": 19, "SUPER": 8},
 }
 
