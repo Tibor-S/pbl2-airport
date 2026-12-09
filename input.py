@@ -40,8 +40,6 @@ class Airplane:
         self.preparation_time = preparation_time
         self.time_until_arrival = self.arrival_time - self.preparation_time
 
-        self.weight = self.people
-
 class Input:
     airports: List[Airport]
     airport_edges: List[List[bool]]
