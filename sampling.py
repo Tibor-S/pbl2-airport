@@ -1,15 +1,14 @@
 """Generate sample flights (input data for the scheduling algorithm).
 
-Each flight has an origin, a destination and a departure window
-[earliest_dep, latest_dep]. All times are UTC minutes from the start of
-the simulated day (0 = 00:00 UTC).
+Each flight has an origin, a destination and a fixed departure time
+(dep_local, HH:MM in the ORIGIN airport's local time). If a flight is
+delayed, later flights may be cancelled - that is handled by the algorithm.
 
 Steps
 1. Split N flights between origin airports by daily passenger volume.
 2. For each origin, split its flights between its nonstop destinations.
 3. For each origin, split its flights between local hours using the
    hourly departure distribution, then spread them inside each hour.
-4. Give each flight a departure window: scheduled time + max allowed delay.
 
 Usage:  python generate_flights.py --n 100 --seed 0 --out flights.csv
 """
@@ -19,7 +18,7 @@ import csv
 import random
 from dataclasses import dataclass, asdict
 
-from flight_times import FLIGHT_TIMES, flight_time
+from flight_times import FLIGHT_TIMES
 from departure_distribution import DAILY_DEPARTURES, UTC_OFFSET, hourly_weights
 
 # ---------------------------------------------------------------- settings
@@ -29,11 +28,6 @@ DEFAULT_N = 100
 # Routes not listed get weight 1.0, i.e. destinations are equally likely.
 ROUTE_WEIGHTS: dict[tuple[str, str], float] = {}
 
-# Max allowed delay (minutes) before a flight counts as cancelled.
-SHORT_HAUL_LIMIT = 6 * 60      # flights up to 6h are "short haul"
-MAX_DELAY_SHORT = 2 * 60
-MAX_DELAY_LONG = 4 * 60
-
 
 # ---------------------------------------------------------------- data type
 @dataclass
@@ -41,8 +35,7 @@ class Flight:
     flight_id: str
     origin: str
     destination: str
-    earliest_dep: int   # UTC minutes = scheduled departure
-    latest_dep: int     # UTC minutes = scheduled + max delay
+    dep_local: str   # "HH:MM", local time at the origin airport
 
 
 # ---------------------------------------------------------------- helpers
@@ -71,18 +64,14 @@ def destinations(origin: str) -> list[str]:
     return sorted(d for (o, d) in FLIGHT_TIMES if o == origin)
 
 
-def max_delay(duration: int) -> int:
-    return MAX_DELAY_SHORT if duration <= SHORT_HAUL_LIMIT else MAX_DELAY_LONG
-
-
 def spread_in_hour(hour: int, k: int, rng: random.Random) -> list[int]:
     """k local departure minutes inside one hour, one per equal slot."""
     slot = 60 / k
     return [hour * 60 + int((i + rng.random()) * slot) for i in range(k)]
 
 
-def to_utc(local_minute: int, airport: str) -> int:
-    return (local_minute - UTC_OFFSET[airport] * 60) % 1440
+def hhmm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
 # ---------------------------------------------------------------- main logic
@@ -93,7 +82,7 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
     # 1. flights per origin airport
     per_airport = allocate([DAILY_DEPARTURES[a] for a in airports], n, rng)
 
-    flights: list[Flight] = []
+    drafts: list[tuple[int, str, str, int]] = []   # (utc_order, origin, dest, local_minute)
     for origin, k in zip(airports, per_airport):
         if k == 0:
             continue
@@ -104,20 +93,17 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
         route_list = [d for d, c in zip(dests, dest_counts) for _ in range(c)]
         rng.shuffle(route_list)
 
-        # 3. departure times (local), spread by hour, then converted to UTC
+        # 3. departure times in local time, spread by hour
         hour_counts = allocate(hourly_weights(origin), k, rng)
         local_times = [m for h, c in enumerate(hour_counts) if c for m in spread_in_hour(h, c, rng)]
 
-        # 4. build flights
         for dest, local in zip(route_list, local_times):
-            dep = to_utc(local, origin)
-            delay = max_delay(flight_time(origin, dest))
-            flights.append(Flight("", origin, dest, dep, dep + delay))
+            utc_order = (local - UTC_OFFSET[origin] * 60) % 1440
+            drafts.append((utc_order, origin, dest, local))
 
-    flights.sort(key=lambda f: f.earliest_dep)
-    for i, f in enumerate(flights, 1):
-        f.flight_id = f"F{i:03d}"
-    return flights
+    # IDs follow the real (UTC) order of departures across all airports
+    drafts.sort()
+    return [Flight(f"F{i:03d}", o, d, hhmm(local)) for i, (_, o, d, local) in enumerate(drafts, 1)]
 
 
 def save_csv(flights: list[Flight], path: str) -> None:
