@@ -7,10 +7,13 @@ delayed, later flights may be cancelled - that is handled by the algorithm.
 Steps
 1. Split N flights between origin airports by daily passenger volume.
 2. For each origin, split its flights between its nonstop destinations.
-3. For each origin, split its flights between local hours using the
-   hourly departure distribution, then spread them inside each hour.
+3. For each flight, pick a local departure hour at random using the hourly
+   distribution. When an hour already has more flights than its expected
+   share, its weight is multiplied by DECAY, so it becomes less likely.
+   The minute inside the hour is random (no two flights from the same
+   airport get the same minute).
 
-Usage:  python generate_flights.py --n 100 --seed 0 --out flights.csv
+Usage:  python sampling.py --n 100 --seed 0 --out flights.csv
 """
 
 import argparse
@@ -27,6 +30,10 @@ DEFAULT_N = 100
 # TODO: replace with real weekly frequencies per route (origin, destination).
 # Routes not listed get weight 1.0, i.e. destinations are equally likely.
 ROUTE_WEIGHTS: dict[tuple[str, str], float] = {}
+
+# Penalty for an hour that already has more flights than its expected share:
+# weight x DECAY per extra flight. 1.0 = fully independent, smaller = stronger.
+DECAY = 0.5
 
 
 # ---------------------------------------------------------------- data type
@@ -64,10 +71,32 @@ def destinations(origin: str) -> list[str]:
     return sorted(d for (o, d) in FLIGHT_TIMES if o == origin)
 
 
-def spread_in_hour(hour: int, k: int, rng: random.Random) -> list[int]:
-    """k local departure minutes inside one hour, one per equal slot."""
-    slot = 60 / k
-    return [hour * 60 + int((i + rng.random()) * slot) for i in range(k)]
+def sample_local_times(origin: str, k: int, rng: random.Random) -> list[int]:
+    """k local departure times (minutes after local midnight) for one airport.
+
+    Each flight is sampled on its own. Once an hour has more flights than
+    its expected share (k x hourly share), its weight is multiplied by DECAY
+    for every extra flight, so departures rarely pile up while the overall
+    hourly pattern stays the same.
+    """
+    base = hourly_weights(origin)
+    expected = [b * k for b in base]
+    picked = [0] * 24
+    used: set[int] = set()
+    times = []
+    for _ in range(k):
+        weights = [b * DECAY ** max(0.0, c - e) for b, c, e in zip(base, picked, expected)]
+        hour = rng.choices(range(24), weights=weights)[0]
+        picked[hour] += 1
+
+        minute = hour * 60 + rng.randrange(60)
+        for _ in range(60):              # avoid the exact same minute
+            if minute not in used:
+                break
+            minute = hour * 60 + rng.randrange(60)
+        used.add(minute)
+        times.append(minute)
+    return times
 
 
 def hhmm(minutes: int) -> str:
@@ -93,9 +122,8 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
         route_list = [d for d, c in zip(dests, dest_counts) for _ in range(c)]
         rng.shuffle(route_list)
 
-        # 3. departure times in local time, spread by hour
-        hour_counts = allocate(hourly_weights(origin), k, rng)
-        local_times = [m for h, c in enumerate(hour_counts) if c for m in spread_in_hour(h, c, rng)]
+        # 3. departure times in local time (independent, with decaying weights)
+        local_times = sample_local_times(origin, k, rng)
 
         for dest, local in zip(route_list, local_times):
             utc_order = (local - UTC_OFFSET[origin] * 60) % 1440

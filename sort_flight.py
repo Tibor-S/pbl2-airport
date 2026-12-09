@@ -2,7 +2,7 @@
 
 Order: origin airport -> departure time (dep_local) -> flight time.
 
-Usage:  python sort_flights.py --in flights.csv --out flights_by_origin.csv
+Usage:  python sort_flight.py --in flights.csv --out flights_by_origin.csv
 """
 
 import argparse
