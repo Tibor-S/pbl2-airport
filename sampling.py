@@ -25,7 +25,7 @@ from flight_times import FLIGHT_TIMES
 from departure_distribution import DAILY_DEPARTURES, UTC_OFFSET, hourly_weights
 
 # ---------------------------------------------------------------- settings
-DEFAULT_N = 100
+DEFAULT_N = 500
 
 # TODO: replace with real weekly frequencies per route (origin, destination).
 # Routes not listed get weight 1.0, i.e. destinations are equally likely.
@@ -126,7 +126,7 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
         local_times = sample_local_times(origin, k, rng)
 
         for dest, local in zip(route_list, local_times):
-            utc_order = (local - UTC_OFFSET[origin] * 60) % 1440
+            utc_order = (local - UTC_OFFSET[origin] * 60)
             drafts.append((utc_order, origin, dest, local))
 
     # IDs follow the real (UTC) order of departures across all airports
