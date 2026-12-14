@@ -102,60 +102,60 @@ class WIScheduler:
         self.schedule = Schedule()
 
     def reschedule(self):
-        airport, samples = self.airport, self.sample_lookup.airport[self.airport]
-
-        optimal: List[List[Tuple[float, AirplaneSample|None]]] = [[(0.0, None) for _ in samples] for _ in range(airport.gates)]
-        previous_dict: List[Dict[AirplaneSample, AirplaneSample|None]] = [{} for _ in range(airport.gates)]
+        airport = self.airport
+        # Work on a copy: the shared lookup must stay intact for later iterations.
+        remaining = sorted(self.sample_lookup.airport[airport], key=lambda a: a.get_available_time())
+        schedule = Schedule()
 
         for gate in range(airport.gates):
-            if len(samples) == 0:
+            if len(remaining) == 0:
                 break
 
-            optimal[gate][0] = (samples[0].get_weight(), samples[0])
+            chosen = self.best_for_one_gate(remaining)
 
-            previous_dict[gate][samples[0]] = None
-
-            for j in range(1, len(samples)):
-                previous_j = bisect_left(
-                    samples, 
-                    samples[j].get_required_time(), 
-                    hi=j,
-                    key=lambda a: a.get_available_time()
-                )
-                if previous_j == 0 :
-                    previous = None
-                    weight = samples[j].get_weight()
+            for sample in chosen:
+                if sample.departing():
+                    schedule.departures.append((sample, gate))
                 else:
-                    previous = samples[previous_j-1]
-                    weight = samples[j].get_weight() + optimal[gate][j-1][0]
+                    schedule.arrivals.append((sample, gate))
 
-                previous_dict[gate][samples[j]] = previous
+            chosen_ids = set(map(id, chosen))
+            remaining = [a for a in remaining if id(a) not in chosen_ids]
 
-                if weight > optimal[gate][j-1][0]:
-                    optimal[gate][j] = (weight, samples[j])
-                else:
-                    optimal[gate][j] = optimal[gate][j-1]
+        self.schedule = schedule
 
-            current = optimal[gate][-1][1]
-            while current != None:
-                samples.remove(current)
-                current = previous_dict[gate][current]
+    @staticmethod
+    def best_for_one_gate(samples: List[AirplaneSample]) -> List[AirplaneSample]:
+        """Weighted Interval Scheduling for one gate.
 
-            self.schedule = self.reconstruct_opt(gate, previous_dict, optimal[gate][-1][1])
+        samples must be sorted by end time (get_available_time).
+        Returns the max-weight set of non-overlapping samples.
+        """
+        n = len(samples)
+        ends = [a.get_available_time() for a in samples]
 
+        # p[j]: number of samples among the first j that end before sample j starts
+        p = [0] * n
+        for j in range(n):
+            p[j] = bisect_left(ends, samples[j].get_required_time(), hi=j)
 
-    @classmethod
-    def reconstruct_opt(cls, gate: int, previous_dict: List[Dict[AirplaneSample, AirplaneSample|None]], current: AirplaneSample|None) -> Schedule:
-        if current == None:
-            return Schedule()
-        elif current.airport == current.airplane.route[0]:
-            schedule = cls.reconstruct_opt(gate, previous_dict, previous_dict[gate][current])
-            schedule.departures.append((current, gate))
-            return schedule
-        else:
-            schedule = cls.reconstruct_opt(gate, previous_dict, previous_dict[gate][current])
-            schedule.arrivals.append((current, gate))
-            return schedule
+        # optimal[k]: best total weight using only the first k samples
+        optimal = [0.0] * (n + 1)
+        for j in range(n):
+            take = samples[j].get_weight() + optimal[p[j]]
+            optimal[j + 1] = max(optimal[j], take)
+
+        chosen: List[AirplaneSample] = []
+        k = n
+        while k > 0:
+            j = k - 1
+            if samples[j].get_weight() + optimal[p[j]] > optimal[k - 1]:
+                chosen.append(samples[j])
+                k = p[j]
+            else:
+                k -= 1
+        chosen.reverse()
+        return chosen
 
 
 class LagrScheduler:
@@ -170,32 +170,31 @@ class LagrScheduler:
         for airport in self.sample_lookup.airport.keys():
             self.airport_scheduler[airport] = WIScheduler(airport, self.sample_lookup)
 
-    def schedule(self):
-        for i in range(100):
+    def schedule(self, max_iterations: int = 100) -> Dict[Airport, Schedule]:
+        for i in range(max_iterations):
             for _, scheduler in self.airport_scheduler.items():
                 scheduler.reschedule()
 
-            adjusted = False
+            # Which airplanes got a gate at their origin / destination
+            departed: Set[Airplane] = set()
+            arrived: Set[Airplane] = set()
             for _, scheduler in self.airport_scheduler.items():
-                schedule = scheduler.schedule
+                departed.update(sample.airplane for sample, _ in scheduler.schedule.departures)
+                arrived.update(sample.airplane for sample, _ in scheduler.schedule.arrivals)
 
-                for arr_sample, _ in schedule.arrivals:
-                    airplane = arr_sample.airplane
-                    departing_schedule = self.airport_scheduler[airplane.route[0]].schedule.departures
-                    if not airplane in departing_schedule:
-                        adjusted = True
-                        departing, arriving = self.sample_lookup.airplane[airplane]
-                        departing.set_weight(departing.get_weight() * self.lagr_coefficient)
-                        arriving.set_weight(arriving.get_weight() / self.lagr_coefficient)
+            adjusted = False
+            for airplane, (departing, arriving) in self.sample_lookup.airplane.items():
+                if airplane in arrived and airplane not in departed:
+                    adjusted = True
+                    departing.set_weight(departing.get_weight() * self.lagr_coefficient)
+                    arriving.set_weight(arriving.get_weight() / self.lagr_coefficient)
+                elif airplane in departed and airplane not in arrived:
+                    adjusted = True
+                    arriving.set_weight(arriving.get_weight() * self.lagr_coefficient)
+                    departing.set_weight(departing.get_weight() / self.lagr_coefficient)
 
-                for dep_sample, _ in schedule.arrivals:
-                    airplane = dep_sample.airplane
-                    arriving_schedule = self.airport_scheduler[airplane.route[1]].schedule.arrivals
-                    if not airplane in arriving_schedule:
-                        adjusted = True
-                        departing, arriving = self.sample_lookup.airplane[airplane]
-                        arriving.set_weight(arriving.get_weight() * self.lagr_coefficient)
-                        departing.set_weight(departing.get_weight() / self.lagr_coefficient)
-
+            self.iterations = i + 1
             if not adjusted:
                 break
+
+        return {airport: scheduler.schedule for airport, scheduler in self.airport_scheduler.items()}
