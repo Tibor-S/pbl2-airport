@@ -1,0 +1,23 @@
+Function Scheduler(airports, airplanes, c)
+    for i in 1..k
+        schedule := WeightedIntervalSchedule(airports, airplanes)
+
+        for airport in airports
+            for airplane in arrivals(schedule(airport))
+                airport2 = departure(airplane)
+                if not airplane in departures(schedule(airport2))
+                    airplane.departure_weight *= c
+                    airplane.arrival_weight /= c
+                end if
+            end for
+
+            for airplane in departures(schedule(airport))
+                airport2 = arrival(airplane)
+                if not airplane in arrivals(schedule(airport2))
+                    airplane.arrival_weight *= c
+                    airplane.departure_weight /= c
+                end if
+            end for
+        end for
+
+Function WeightedIntervalSchedule(airports, airplane)
