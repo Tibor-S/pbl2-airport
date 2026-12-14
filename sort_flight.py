@@ -24,7 +24,7 @@ def sort_by_origin(rows: list[dict]) -> list[dict]:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0]) # type: ignore
     parser.add_argument("--in", dest="src", default="flights.csv", help="input CSV")
     parser.add_argument("--out", default="flights_by_origin.csv", help="output CSV")
     args = parser.parse_args()
@@ -35,7 +35,7 @@ if __name__ == "__main__":
         rows = list(reader)
 
     with open(args.out, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=fields)
+        writer = csv.DictWriter(f, fieldnames=fields) # type: ignore
         writer.writeheader()
         writer.writerows(sort_by_origin(rows))
 

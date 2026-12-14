@@ -171,7 +171,7 @@ class LagrScheduler:
             self.airport_scheduler[airport] = WIScheduler(airport, self.sample_lookup)
 
     def schedule(self):
-        for i in range(100):
+        for i in range(1000):
             for _, scheduler in self.airport_scheduler.items():
                 scheduler.reschedule()
 

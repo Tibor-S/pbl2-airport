@@ -142,7 +142,7 @@ def save_csv(flights: list[Flight], path: str) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0]) # type: ignore
     parser.add_argument("--n", type=int, default=DEFAULT_N, help="number of flights")
     parser.add_argument("--seed", type=int, default=0, help="random seed")
     parser.add_argument("--out", default="flights.csv", help="output CSV path")
