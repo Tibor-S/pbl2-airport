@@ -1,8 +1,8 @@
+from __future__ import annotations
 from typing import Dict, List, Tuple
 
 type time = float
 type Gate = int
-type Airplane = None # type: ignore placeholder
 
 class Airport:
     name: str
