@@ -12,8 +12,11 @@ Steps
    share, its weight is multiplied by DECAY, so it becomes less likely.
    The minute inside the hour is random (no two flights from the same
    airport get the same minute).
+4. Match destinations to departure times in time order. A destination that
+   already left less than ROUTE_GAP minutes ago gets its weight multiplied
+   by ROUTE_DECAY, so the same route rarely departs twice in a row.
 
-Usage:  python sampling.py --n 100 --seed 0 --out flights.csv
+Usage:  python sampling.py --n 500 --seed 0 --out flights.csv
 """
 
 import argparse
@@ -34,6 +37,11 @@ ROUTE_WEIGHTS: dict[tuple[str, str], float] = {}
 # Penalty for an hour that already has more flights than its expected share:
 # weight x DECAY per extra flight. 1.0 = fully independent, smaller = stronger.
 DECAY = 0.5
+
+# Penalty for the same route departing again soon: if a destination left
+# less than ROUTE_GAP minutes ago, its weight is multiplied by ROUTE_DECAY.
+ROUTE_GAP = 60
+ROUTE_DECAY = 0.03
 
 
 # ---------------------------------------------------------------- data type
@@ -99,6 +107,31 @@ def sample_local_times(origin: str, k: int, rng: random.Random) -> list[int]:
     return times
 
 
+def assign_destinations(dest_counts: dict[str, int], times: list[int],
+                        rng: random.Random) -> list[tuple[str, int]]:
+    """Pair each departure time with a destination.
+
+    Times are visited in order. A destination is picked with weight equal to
+    the flights it still has left; if it already departed less than
+    ROUTE_GAP minutes ago, the weight is multiplied by ROUTE_DECAY.
+    Every destination still gets exactly dest_counts[d] flights.
+    """
+    left = dict(dest_counts)
+    last: dict[str, int] = {}
+    pairs = []
+    for t in sorted(times):
+        dests = [d for d, c in left.items() if c > 0]
+        weights = [
+            left[d] * (ROUTE_DECAY if d in last and t - last[d] < ROUTE_GAP else 1.0)
+            for d in dests
+        ]
+        dest = rng.choices(dests, weights=weights)[0]
+        left[dest] -= 1
+        last[dest] = t
+        pairs.append((dest, t))
+    return pairs
+
+
 def hhmm(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
@@ -118,14 +151,14 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
 
         # 2. which destination each flight goes to
         dests = destinations(origin)
-        dest_counts = allocate([ROUTE_WEIGHTS.get((origin, d), 1.0) for d in dests], k, rng)
-        route_list = [d for d, c in zip(dests, dest_counts) for _ in range(c)]
-        rng.shuffle(route_list)
+        counts = allocate([ROUTE_WEIGHTS.get((origin, d), 1.0) for d in dests], k, rng)
+        dest_counts = dict(zip(dests, counts))
 
         # 3. departure times in local time (independent, with decaying weights)
         local_times = sample_local_times(origin, k, rng)
 
-        for dest, local in zip(route_list, local_times):
+        # 4. match destinations to times, spreading out the same route
+        for dest, local in assign_destinations(dest_counts, local_times, rng):
             utc_order = (local - UTC_OFFSET[origin] * 60)
             drafts.append((utc_order, origin, dest, local))
 
