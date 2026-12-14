@@ -15,6 +15,11 @@ Steps
 4. Match destinations to departure times in time order. A destination that
    already left less than ROUTE_GAP minutes ago gets its weight multiplied
    by ROUTE_DECAY, so the same route rarely departs twice in a row.
+5. Fix the aircraft and passengers of each flight. The aircraft size is drawn
+   from probabilities that depend on the flight time (short / medium / long
+   haul); SUPER (A380) only flies long routes from or to a SUPER_HUBS
+   airport. Seats are drawn from the size's range, and
+   passengers = seats x load factor (LOAD_FACTOR range).
 
 Usage:  python sampling.py --n 500 --seed 0 --out flights.csv
 """
@@ -43,6 +48,23 @@ DECAY = 0.5
 ROUTE_GAP = 60
 ROUTE_DECAY = 0.03
 
+# Aircraft size probabilities by flight time (minutes): (upper limit, probs).
+SIZE_BY_FLIGHT_TIME: list[tuple[float, dict[str, float]]] = [
+    (240,          {"SMALL": 0.80, "LARGE": 0.20, "SUPER": 0.00}),  # < 4h
+    (600,          {"SMALL": 0.25, "LARGE": 0.70, "SUPER": 0.05}),  # 4-10h
+    (float("inf"), {"SMALL": 0.00, "LARGE": 0.85, "SUPER": 0.15}),  # >= 10h
+]
+# SUPER (A380) only on routes from or to one of these hubs.
+SUPER_HUBS = {"DXB", "LHR", "SIN", "ICN"}
+
+# Seat range per aircraft size (inclusive), and load factor range.
+SEATS: dict[str, tuple[int, int]] = {
+    "SMALL": (170, 210),
+    "LARGE": (300, 400),
+    "SUPER": (480, 520),
+}
+LOAD_FACTOR = (0.80, 0.95)
+
 
 # ---------------------------------------------------------------- data type
 @dataclass
@@ -51,6 +73,9 @@ class Flight:
     origin: str
     destination: str
     dep_local: str   # "HH:MM", local time at the origin airport
+    aircraft: str    # "SMALL" | "LARGE" | "SUPER"
+    seats: int
+    passengers: int
 
 
 # ---------------------------------------------------------------- helpers
@@ -132,6 +157,19 @@ def assign_destinations(dest_counts: dict[str, int], times: list[int],
     return pairs
 
 
+def choose_aircraft(origin: str, dest: str, rng: random.Random) -> tuple[str, int, int]:
+    """Aircraft size, seats and passengers for one flight."""
+    minutes = FLIGHT_TIMES[(origin, dest)]
+    probs = next(p for limit, p in SIZE_BY_FLIGHT_TIME if minutes < limit)
+    if origin not in SUPER_HUBS and dest not in SUPER_HUBS:
+        probs = {**probs, "SUPER": 0.0}
+    sizes = list(probs)
+    size = rng.choices(sizes, weights=[probs[s] for s in sizes])[0]
+    seats = rng.randint(*SEATS[size])
+    passengers = round(seats * rng.uniform(*LOAD_FACTOR))
+    return size, seats, passengers
+
+
 def hhmm(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
@@ -144,7 +182,7 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
     # 1. flights per origin airport
     per_airport = allocate([DAILY_DEPARTURES[a] for a in airports], n, rng)
 
-    drafts: list[tuple[int, str, str, int]] = []   # (utc_order, origin, dest, local_minute)
+    drafts: list[tuple] = []   # (utc_order, origin, dest, local_minute, aircraft, seats, passengers)
     for origin, k in zip(airports, per_airport):
         if k == 0:
             continue
@@ -160,11 +198,16 @@ def generate_flights(n: int = DEFAULT_N, seed: int = 0) -> list[Flight]:
         # 4. match destinations to times, spreading out the same route
         for dest, local in assign_destinations(dest_counts, local_times, rng):
             utc_order = (local - UTC_OFFSET[origin] * 60)
-            drafts.append((utc_order, origin, dest, local))
+            # 5. aircraft, seats and passengers
+            size, seats, passengers = choose_aircraft(origin, dest, rng)
+            drafts.append((utc_order, origin, dest, local, size, seats, passengers))
 
     # IDs follow the real (UTC) order of departures across all airports
     drafts.sort()
-    return [Flight(f"F{i:03d}", o, d, hhmm(local)) for i, (_, o, d, local) in enumerate(drafts, 1)]
+    return [
+        Flight(f"F{i:03d}", o, d, hhmm(local), size, seats, pax)
+        for i, (_, o, d, local, size, seats, pax) in enumerate(drafts, 1)
+    ]
 
 
 def save_csv(flights: list[Flight], path: str) -> None:
