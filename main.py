@@ -4,7 +4,7 @@ from scheduler import LagrScheduler
 
 if __name__ == '__main__':
     input = Input.generate(n=100, seed=0)
-    s = LagrScheduler(input, 10)
+    s = LagrScheduler(input, 2.0)
     s.schedule()
 
     for airport, schedule in s.airport_scheduler.items():
