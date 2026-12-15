@@ -1,12 +1,13 @@
 from random import random
 import sys
 
-SEED = int((2**32-1) * random())
+SEED = 0
 
+AIRPLANE_COUNT_IS_DEFAULT = False
 AIRPLANE_COUNT = 5000
 
 COMPARE = False
-COMPARE_MAX_AIRPLANE_COUNT = 150
+COMPARE_DEF_AIRPLANE_COUNT = 50
 
 LAGR_COEFFICIENT = 2.0
 
@@ -32,18 +33,21 @@ def single(arg) -> None:
         case 'c':double('compare')
         case 'D':double('debug')
         case 's':double('seed') 
+        case _: print(f'Warning: unknown flag -{arg}')
 
 def double(arg) -> None:
     match arg:
         case 'compare':
             global COMPARE, AIRPLANE_COUNT
             COMPARE = True
-            AIRPLANE_COUNT = min(AIRPLANE_COUNT, COMPARE_MAX_AIRPLANE_COUNT)
+            if AIRPLANE_COUNT_IS_DEFAULT:
+                AIRPLANE_COUNT = COMPARE_DEF_AIRPLANE_COUNT
         case 'debug':
             global DEBUG
             DEBUG = True
         case 'seed':
-            double_value('seed', '0')
+            double_value('seed', str(int((2**32-1) * random())))
+        case _: print(f'Warning: unknown flag --{arg}')
 
 def double_value(arg, val) -> None:
     try:
@@ -52,10 +56,12 @@ def double_value(arg, val) -> None:
                 global LAGR_COEFFICIENT
                 LAGR_COEFFICIENT = float(val)
             case 'sample-size':
-                global AIRPLANE_COUNT
+                global AIRPLANE_COUNT, AIRPLANE_COUNT_IS_DEFAULT
+                AIRPLANE_COUNT_IS_DEFAULT = False
                 AIRPLANE_COUNT = int(val)
             case 'seed':
                 global SEED
                 SEED = int(val)
+            case _: print(f'Warning: unknown flag --{arg}')
     except Exception as e:
         print('Warning:', e)

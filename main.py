@@ -1,5 +1,4 @@
 import args
-from random import random
 from input import Input
 from scheduler import LagrScheduler, BruteForceScheduler
 
@@ -8,7 +7,9 @@ if __name__ == '__main__':
     args.__init__()
     input = Input.generate(n=args.AIRPLANE_COUNT, seed=args.SEED)
     s = LagrScheduler(input, args.LAGR_COEFFICIENT)
-    s.schedule()
+    s.schedule(1_000)
+    if args.DEBUG:
+        print(f'[DEBUG] Lagrangian iterations: {s.iterations}')
 
     visited = set()
     total = 0
@@ -32,7 +33,7 @@ if __name__ == '__main__':
     bf_total = 0
     bf_visited = set()
     if args.COMPARE:
-        s = BruteForceScheduler(input, args.COMPARE_MAX_AIRPLANE_COUNT)
+        s = BruteForceScheduler(input, args.AIRPLANE_COUNT)
         s.schedule()
         for airport, schedule in s.airport_scheduler.items():
             for a, gate in schedule.schedule.departures:
@@ -43,10 +44,11 @@ if __name__ == '__main__':
                 if not a.airplane.name in bf_visited:
                     bf_visited.add(a.airplane.name)
                     bf_total += a.airplane.people
+    print('Seed =', args.SEED)
     print('Scheduled airplanes', len(visited))
-    print('Total pople:', total)
+    print('Total people:', total)
 
     if args.COMPARE:
         print('OPT airplanes:', len(bf_visited))
         print('OPT:', bf_total)
-        print('Approximation:', total / bf_total)
+        print('Approximation:', total / bf_total if bf_total else 'n/a (no flights)')

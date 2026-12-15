@@ -1,8 +1,7 @@
-import args
 from input import Input, Airport, Gate, Airplane, time
-from typing import Dict, List, Self, Tuple, Set
+from gates import can_use
+from typing import Any, Dict, List, Optional, Tuple, Set
 from bisect import bisect_left
-
 
 class AirplaneSample:
     airport: Airport
@@ -112,7 +111,9 @@ class WIScheduler:
             if len(remaining) == 0:
                 break
 
-            chosen = self.best_for_one_gate(remaining)
+            gate_size = airport.gate_sizes[gate]
+            fitting = [a for a in remaining if can_use(gate_size, a.airplane.aircraft)]
+            chosen = self.best_for_one_gate(fitting)
 
             for sample in chosen:
                 if sample.departing():
@@ -163,15 +164,29 @@ class LagrScheduler:
     airport_scheduler: Dict[Airport, WIScheduler]
     sample_lookup: SampleLookup
     lagr_coefficient: float
+    iterations: int
+    best_score: int
 
     def __init__(self, input: Input, lagr_coefficient = 2.0) -> None:
+        self.input = input
         self.airport_scheduler = {}
         self.sample_lookup = SampleLookup(input)
         self.lagr_coefficient = lagr_coefficient
+        self.iterations = 0
+        self.best_score = 0
         for airport in self.sample_lookup.airport.keys():
             self.airport_scheduler[airport] = WIScheduler(airport, self.sample_lookup)
 
+    def reset_weights(self) -> None:
+        for airplane in self.input.airplanes:
+            airplane.departure_weight = float(airplane.people)
+            airplane.arrival_weight = float(airplane.people)
+
     def schedule(self, max_iterations: int = 100) -> Dict[Airport, Schedule]:
+        self.reset_weights()
+        best: Dict[Airport, Schedule] = {}
+        self.best_score = -1
+
         for i in range(max_iterations):
             for _, scheduler in self.airport_scheduler.items():
                 scheduler.reschedule()
@@ -183,22 +198,35 @@ class LagrScheduler:
                 departed.update(sample.airplane for sample, _ in scheduler.schedule.departures)
                 arrived.update(sample.airplane for sample, _ in scheduler.schedule.arrivals)
 
+            # Keep the best round: people on airplanes that got a gate at both ends
+            score = sum(airplane.people for airplane in departed & arrived)
+            if score > self.best_score:
+                self.best_score = score
+                best = {airport: scheduler.schedule for airport, scheduler in self.airport_scheduler.items()}
+
+            # The step shrinks every round (2, 1.5, 1.33, ... for coefficient 2),
+            # so weights settle instead of flipping back and forth forever.
+            step = 1 + (self.lagr_coefficient - 1) / (i + 1)
+
             adjusted = False
             for airplane, (departing, arriving) in self.sample_lookup.airplane.items():
                 if airplane in arrived and airplane not in departed:
                     adjusted = True
-                    departing.set_weight(departing.get_weight() * self.lagr_coefficient)
-                    arriving.set_weight(arriving.get_weight() / self.lagr_coefficient)
+                    departing.set_weight(departing.get_weight() * step)
+                    arriving.set_weight(arriving.get_weight() / step)
                 elif airplane in departed and airplane not in arrived:
                     adjusted = True
-                    arriving.set_weight(arriving.get_weight() * self.lagr_coefficient)
-                    departing.set_weight(departing.get_weight() / self.lagr_coefficient)
+                    arriving.set_weight(arriving.get_weight() * step)
+                    departing.set_weight(departing.get_weight() / step)
 
             self.iterations = i + 1
             if not adjusted:
                 break
 
+        for airport, scheduler in self.airport_scheduler.items():
+            scheduler.schedule = best.get(airport, Schedule())
         self.rem_incomplete_routes()
+        self.reset_weights()
 
         return {airport: scheduler.schedule for airport, scheduler in self.airport_scheduler.items()}
 
@@ -223,6 +251,9 @@ class BruteForceAirportResult:
         self.schedule = Schedule()
 
 
+# (required_time, available_time, aircraft size) of one gate visit
+type GateUse = Tuple[time, time, str]
+
 class BruteForceScheduler:
     """Exact optimum by trying every subset of airplanes.
 
@@ -230,10 +261,10 @@ class BruteForceScheduler:
     and at its destination (arrival). The goal is to maximise the total
     number of people on the airplanes that fly.
 
-    A set of airplanes fits at an airport if, at every moment, the number of
-    gate intervals in use is at most airport.gates (intervals are
-    [required_time, available_time], touching counts as overlap, same as
-    WIScheduler). Exponential: only use it on small inputs.
+    A set of airplanes fits at an airport if every gate visit can be put on
+    a gate that is big enough (gates.can_use) and no two visits on one gate
+    overlap (intervals are [required_time, available_time], touching counts
+    as overlap, same as WIScheduler). Exponential: only use it on small inputs.
     """
     airport_scheduler: Dict[Airport, BruteForceAirportResult]
     sample_lookup: SampleLookup
@@ -249,7 +280,9 @@ class BruteForceScheduler:
         self.best_weight = 0.0
         self.best_airplanes = []
 
-    def schedule(self) -> Dict[Airport, Schedule]:
+    def schedule(self, start_from: Optional[List[Airplane]] = None) -> Dict[Airport, Schedule]:
+        """start_from: optional airplanes of a valid schedule (e.g. LagrScheduler's).
+        The search only looks for something better, so a good start is much faster."""
         airplanes = sorted(self.input.airplanes, key=lambda a: a.people, reverse=True)
         if len(airplanes) > self.max_airplanes:
             raise ValueError(
@@ -262,22 +295,32 @@ class BruteForceScheduler:
         for i in range(len(airplanes) - 1, -1, -1):
             suffix[i] = suffix[i + 1] + airplanes[i].people
 
-        used: Dict[Airport, List[Tuple[time, time]]] = {a: [] for a in self.input.airports}
+        # used[airport]: gate visits of the chosen airplanes, gates[airport]: the gate of each
+        used: Dict[Airport, List[GateUse]] = {a: [] for a in self.input.airports}
+        gates: Dict[Airport, List[int]] = {a: [] for a in self.input.airports}
         chosen: List[Airplane] = []
         self.best_weight, self.best_airplanes = 0.0, []
+        if start_from:
+            self.best_weight, self.best_airplanes = float(sum(a.people for a in start_from)), list(start_from)
 
         # Depth-first search with an explicit stack instead of recursion.
-        # ("visit", i, weight): decide airplanes[i], `weight` people chosen so far.
-        # ("undo", i, 0.0): take airplanes[i] back out after its "flies" branch.
-        stack: List[Tuple[str, int, float]] = [("visit", 0, 0.0)]
+        # ("visit", i, weight, blocked): decide airplanes[i], `weight` people chosen so far.
+        #     blocked: bitmask of airplanes that can no longer fit (adding planes
+        #     never makes room, so once blocked they stay blocked further down).
+        # ("undo", i, 0.0, old): take airplanes[i] back out after its "flies" branch;
+        #     old holds the gate lists to put back if adding it moved other planes.
+        stack: List[Tuple[str, int, float, Any]] = [("visit", 0, 0.0, 0)]
         while stack:
-            action, i, weight = stack.pop()
-
+            action, i, weight, old = stack.pop()
             if action == "undo":
                 origin, destination = airplanes[i].route
                 chosen.pop()
-                used[destination].pop()
-                used[origin].pop()
+                for airport, old_gates in ((destination, old[1]), (origin, old[0])):
+                    used[airport].pop()
+                    if old_gates is not None:
+                        gates[airport] = old_gates
+                    else:
+                        gates[airport].pop()
                 continue
 
             if weight > self.best_weight:
@@ -285,65 +328,129 @@ class BruteForceScheduler:
             if i == len(airplanes) or weight + suffix[i] <= self.best_weight:
                 continue
 
+            # Upper bound: people on the remaining airplanes that still fit on their own
+            blocked: int = old
+            bound = weight
+            for j in range(i, len(airplanes)):
+                if blocked >> j & 1:
+                    continue
+                if self.fits_now(airplanes[j], used, gates):
+                    bound += airplanes[j].people
+                else:
+                    blocked |= 1 << j
+            if bound <= self.best_weight or blocked >> i & 1:
+                if bound > self.best_weight:
+                    stack.append(("visit", i + 1, weight, blocked))   # airplane i can't fly
+                continue
+
             airplane = airplanes[i]
             departing, arriving = self.sample_lookup.airplane[airplane]
-            dep = (departing.get_required_time(), departing.get_available_time())
-            arr = (arriving.get_required_time(), arriving.get_available_time())
+            dep = (departing.get_required_time(), departing.get_available_time(), airplane.aircraft)
+            arr = (arriving.get_required_time(), arriving.get_available_time(), airplane.aircraft)
             origin, destination = airplane.route
 
             # Pushed in reverse order: "flies" runs first, then undo, then "does not fly".
-            stack.append(("visit", i + 1, weight))              # airplane does not fly
-            if self.fits(used[origin], dep, origin.gates) and self.fits(used[destination], arr, destination.gates):
-                used[origin].append(dep)
-                used[destination].append(arr)
-                chosen.append(airplane)
-                stack.append(("undo", i, 0.0))
-                stack.append(("visit", i + 1, weight + airplane.people))   # airplane flies
+            stack.append(("visit", i + 1, weight, blocked))           # airplane does not fly
+            dep_gates = self.place(used[origin], gates[origin], dep, origin)
+            if dep_gates is None:
+                continue
+            arr_gates = self.place(used[destination], gates[destination], arr, destination)
+            if arr_gates is None:
+                continue
+
+            old_gates = []
+            for airport, use, new_gates in ((origin, dep, dep_gates), (destination, arr, arr_gates)):
+                used[airport].append(use)
+                if isinstance(new_gates, int):          # placed without moving anyone
+                    gates[airport].append(new_gates)
+                    old_gates.append(None)
+                else:                                   # had to move planes between gates
+                    old_gates.append(gates[airport])
+                    gates[airport] = new_gates
+            chosen.append(airplane)
+            stack.append(("undo", i, 0.0, (old_gates[0], old_gates[1])))
+            stack.append(("visit", i + 1, weight + airplane.people, blocked))   # airplane flies
 
         for airport, result in self.airport_scheduler.items():
             result.schedule = self.assign_gates(airport, self.best_airplanes)
         return {airport: r.schedule for airport, r in self.airport_scheduler.items()}
 
-    @staticmethod
-    def fits(intervals: List[Tuple[time, time]], new: Tuple[time, time], gates: int) -> bool:
-        """True if adding new keeps the overlap at every moment <= gates.
+    def fits_now(self, airplane: Airplane, used: Dict[Airport, List[GateUse]], gates: Dict[Airport, List[int]]) -> bool:
+        """True if airplane could be added to the current choice on its own."""
+        departing, arriving = self.sample_lookup.airplane[airplane]
+        origin, destination = airplane.route
+        dep = (departing.get_required_time(), departing.get_available_time(), airplane.aircraft)
+        arr = (arriving.get_required_time(), arriving.get_available_time(), airplane.aircraft)
+        return (self.place(used[origin], gates[origin], dep, origin) is not None
+                and self.place(used[destination], gates[destination], arr, destination) is not None)
 
-        The most intervals overlap at the start of one of them, so it is
-        enough to count at new's start and at starts that fall inside new.
+    @classmethod
+    def place(cls, uses: List[GateUse], gate_of: List[int], new: GateUse, airport: Airport) -> Optional[int | List[int]]:
+        """Find room for new at airport, next to uses (which sit on gates gate_of).
+
+        Returns a gate number if new fits on a gate without moving anyone,
+        a whole new gate list (for uses + [new]) if planes had to be moved,
+        or None if it does not fit at all.
         """
-        start, end = new
-        points = [start] + [s for s, _ in intervals if start <= s <= end]
-        for p in points:
-            overlap = 1 + sum(1 for s, e in intervals if s <= p <= e)
-            if overlap > gates:
-                return False
-        return True
+        start, end, size = new
+        for g, gate_size in enumerate(airport.gate_sizes):
+            if not can_use(gate_size, size):
+                continue
+            if all(gate_of[k] != g or e < start or end < s for k, (s, e, _) in enumerate(uses)):
+                return g
+        return cls.gate_assignment(uses + [new], airport.gate_sizes)
+
+    @staticmethod
+    def gate_assignment(uses: List[GateUse], gate_sizes: List[str]) -> Optional[List[int]]:
+        """A gate for every use (big enough, no overlaps), or None if there is none.
+
+        Backtracking over uses in start order. Two gates of the same size that
+        are free from the same time are interchangeable, so only one is tried.
+        """
+        order = sorted(range(len(uses)), key=lambda k: uses[k][0])
+        busy_until: List[Optional[time]] = [None] * len(gate_sizes)   # None = never used
+        gate_of: List[int] = [-1] * len(uses)
+
+        # Explicit stack again: (position in order, next gate to try there)
+        pos, next_gate = 0, 0
+        undo: List[Tuple[int, Optional[time]]] = []   # (gate, its busy_until before)
+        while 0 <= pos < len(order):
+            start, end, size = uses[order[pos]]
+            tried = set()
+            placed = False
+            for g in range(next_gate, len(gate_sizes)):
+                free = busy_until[g] is None or busy_until[g] < start # type: ignore
+                key = (gate_sizes[g], busy_until[g] if busy_until[g] is None or busy_until[g] >= start else "free") # type: ignore
+                if not free or not can_use(gate_sizes[g], size) or key in tried:
+                    continue
+                tried.add(key)
+                undo.append((g, busy_until[g]))
+                busy_until[g] = end
+                gate_of[order[pos]] = g
+                pos, next_gate, placed = pos + 1, 0, True
+                break
+            if not placed:
+                # back up: free the previous use's gate and try the gate after it
+                if not undo:
+                    return None
+                pos -= 1
+                g, before = undo.pop()
+                busy_until[g] = before
+                next_gate = g + 1
+        return gate_of
 
     def assign_gates(self, airport: Airport, flying: List[Airplane]) -> Schedule:
-        """Give each chosen sample at this airport a gate number.
-
-        Samples are handled in order of start time and each takes the first
-        gate that is free again; for intervals this never needs more gates
-        than the largest overlap, which fits() kept <= airport.gates.
-        """
+        """Give each chosen sample at this airport a gate number."""
         flying_set = set(flying)
         samples: List[AirplaneSample] = [
             s for s in self.sample_lookup.airport[airport] if s.airplane in flying_set
         ]
-        samples.sort(key=lambda s: s.get_required_time())
+        uses = [(s.get_required_time(), s.get_available_time(), s.airplane.aircraft) for s in samples]
+        gate_of = self.gate_assignment(uses, airport.gate_sizes)
+        assert gate_of is not None, "search only keeps sets that fit"
 
-        gate_free_after: List[time] = []   # end time of the last sample on each gate
         schedule = Schedule()
-        for s in samples:
-            gate = next(
-                (g for g, end in enumerate(gate_free_after) if end < s.get_required_time()),
-                len(gate_free_after),
-            )
-            if gate == len(gate_free_after):
-                gate_free_after.append(s.get_available_time())
-            else:
-                gate_free_after[gate] = s.get_available_time()
-
+        for s, gate in zip(samples, gate_of):
             if s.departing():
                 schedule.departures.append((s, gate))
             else:
