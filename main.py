@@ -3,7 +3,7 @@ from input import Input
 from scheduler import LagrScheduler
 
 if __name__ == '__main__':
-    input = Input()
+    input = Input.generate(n=100, seed=0)
     s = LagrScheduler(input, 10)
     s.schedule()
 
