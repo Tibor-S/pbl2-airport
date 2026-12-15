@@ -3,7 +3,7 @@ import sys
 
 SEED = 0
 
-AIRPLANE_COUNT_IS_DEFAULT = False
+AIRPLANE_COUNT_IS_DEFAULT = True
 AIRPLANE_COUNT = 5000
 
 COMPARE = False
@@ -38,15 +38,14 @@ def single(arg) -> None:
 def double(arg) -> None:
     match arg:
         case 'compare':
-            global COMPARE, AIRPLANE_COUNT
+            global COMPARE, AIRPLANE_COUNT, COMPARE_DEF_AIRPLANE_COUNT, AIRPLANE_COUNT_IS_DEFAULT
             COMPARE = True
             if AIRPLANE_COUNT_IS_DEFAULT:
                 AIRPLANE_COUNT = COMPARE_DEF_AIRPLANE_COUNT
         case 'debug':
             global DEBUG
             DEBUG = True
-        case 'seed':
-            double_value('seed', str(int((2**32-1) * random())))
+        case 'seed': double_value('seed', str(int((2**32-1) * random())))
         case _: print(f'Warning: unknown flag --{arg}')
 
 def double_value(arg, val) -> None:
