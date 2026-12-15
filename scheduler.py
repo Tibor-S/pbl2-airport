@@ -198,8 +198,22 @@ class LagrScheduler:
             if not adjusted:
                 break
 
+        self.rem_incomplete_routes()
+
         return {airport: scheduler.schedule for airport, scheduler in self.airport_scheduler.items()}
 
+    def rem_incomplete_routes(self):
+        departed: Set[Airplane] = set()
+        arrived: Set[Airplane] = set()
+        for _, scheduler in self.airport_scheduler.items():
+            departed.update(sample.airplane for sample, _ in scheduler.schedule.departures)
+            arrived.update(sample.airplane for sample, _ in scheduler.schedule.arrivals)
+        incomplete = departed ^ arrived
+        for _, scheduler in self.airport_scheduler.items():
+            s = scheduler.schedule
+            s.arrivals = list(filter(lambda a: not a[0].airplane in incomplete, s.arrivals))
+            s.departures = list(filter(lambda a: not a[0].airplane in incomplete, s.departures))
+            
 class BruteForceAirportResult:
     airport: Airport
     schedule: Schedule
