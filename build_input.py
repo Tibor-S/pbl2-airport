@@ -29,6 +29,7 @@ Usage:
 
 import csv
 import sys
+import math 
 from dataclasses import asdict
 
 from input import Input, Airport, Airplane
@@ -36,6 +37,8 @@ from flight_times import AIRPORTS, FLIGHT_TIMES
 from departure_distribution import DAILY_DEPARTURES, UTC_OFFSET
 from gates import scaled_gates
 from sampling import generate_flights
+
+import args
 
 # Minutes the aircraft occupies the gate before departure
 # (boarding, fuelling, loading). Larger aircraft take longer.
@@ -50,9 +53,16 @@ def to_utc_minutes(airport: str, hhmm: str) -> int:
     h, m = map(int, hhmm.split(":"))
     return h * 60 + m - UTC_OFFSET[airport] * 60
 
+def use_gate_count(gates_by_size: dict[str, int], fraction: float) -> dict[str, int]:
+    """Keep only `fraction` of the gates of each size, rounded down,
+    but a size that has gates keeps at least 1."""
+    return {
+        size: max(1, math.floor(count * fraction)) if count > 0 else 0
+        for size, count in gates_by_size.items()
+    }
 
 def make_airports(n_flights: int) -> dict[str, Airport]:
-    gates = scaled_gates(n_flights)
+    gates = {name: use_gate_count(g, args.GATE_COUNT) for name, g in scaled_gates(n_flights).items()}
     return {
         name: Airport(
             name,

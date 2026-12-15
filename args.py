@@ -13,6 +13,8 @@ LAGR_COEFFICIENT = 2.0
 
 DEBUG = False
 
+GATE_COUNT = 1.0
+
 def __init__() -> None:
     for arg in sys.argv[1:]:
         if len(arg) > 2 and arg[0:2] == '--': 
@@ -54,6 +56,12 @@ def double_value(arg, val) -> None:
             case 'coefficient':
                 global LAGR_COEFFICIENT
                 LAGR_COEFFICIENT = float(val)
+            case 'gate-count':
+                global GATE_COUNT
+                count = float(val)
+                if not 0 < count:
+                    raise ValueError('--gate-count must be above 0')
+                GATE_COUNT = count
             case 'sample-size':
                 global AIRPLANE_COUNT, AIRPLANE_COUNT_IS_DEFAULT
                 AIRPLANE_COUNT_IS_DEFAULT = False

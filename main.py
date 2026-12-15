@@ -1,6 +1,60 @@
 import args
-from input import Input
-from scheduler import LagrScheduler, BruteForceScheduler
+from input import Input, Airport
+from scheduler import LagrScheduler, BruteForceScheduler, Schedule
+
+
+# Gate sizes as they are called in the report
+SIZE_NAME = {'SMALL': 'small', 'LARGE': 'medium', 'SUPER': 'large'}
+
+
+def clock(minutes: float) -> str:
+    """UTC minutes on the shared axis -> 'HH:MM', with (-1) / (+1) for the day before / after."""
+    m = int(round(minutes))
+    day, m = divmod(m, 24 * 60)
+    suffix = '' if day == 0 else f' ({day:+d})'
+    return f'{m // 60:02d}:{m % 60:02d}{suffix}'
+
+
+def gate_summary(airport: Airport) -> str:
+    g = airport.gates_by_size
+    return ' / '.join(f"{g.get(size, 0)} {name}" for size, name in SIZE_NAME.items()) + f'  ({airport.gates} total)'
+
+
+def print_table(airport: Airport, title: str, entries, kind: str) -> None:
+    """One table of departures or arrivals, sorted by departure / arrival time."""
+    def flight_time(entry):
+        plane = entry[0].airplane
+        return plane.departure_time if kind == 'DEP' else plane.arrival_time
+
+    rows = sorted(entries, key=flight_time)
+    print(f'   {title} ({len(rows)})')
+    if not rows:
+        return
+
+    header = (f"     {'Time':<12}{'Gate':<5}{'Gate size':<11}{'Flight':<8}"
+              f"{'Route':<12}{'Aircraft':<10}{'People':>6}   At gate")
+    print(header)
+    print('     ' + '-' * (len(header) - 5 + 20))
+    for a, gate in rows:
+        plane = a.airplane
+        route = f'{plane.route[0].name}->{plane.route[1].name}'
+        at_gate = f'{clock(a.get_required_time())} - {clock(a.get_available_time())}'
+        print(f"     {clock(flight_time((a, gate))):<12}{gate:<5}{SIZE_NAME[airport.gate_sizes[gate]]:<11}"
+              f"{plane.name:<8}{route:<12}{SIZE_NAME[plane.aircraft]:<10}{plane.people:>6}   {at_gate}")
+
+
+def print_schedule(airport: Airport, schedule: Schedule) -> None:
+    print(f'\n{airport.name}   gates: {gate_summary(airport)}')
+    print_table(airport, 'Departures', schedule.departures, 'DEP')
+    print_table(airport, 'Arrivals', schedule.arrivals, 'ARR')
+
+def scheduled_people(schedules) -> tuple[int, int]:
+    """(airplanes, people) that got a gate at both ends."""
+    schedules = list(schedules)
+    departed = {a.airplane for s in schedules for a, _ in s.departures}
+    arrived = {a.airplane for s in schedules for a, _ in s.arrivals}
+    flying = departed & arrived
+    return len(flying), sum(p.people for p in flying)
 
 
 if __name__ == '__main__':
@@ -11,44 +65,26 @@ if __name__ == '__main__':
     if args.DEBUG:
         print(f'[DEBUG] Lagrangian iterations: {s.iterations}')
 
-    visited = set()
-    total = 0
-    for airport, schedule in s.airport_scheduler.items():
-        print(airport.name)
-        print('\tDepartures')
+    print('All times are UTC. (+1) / (-1) = the day after / before.')
+    for airport, scheduler in s.airport_scheduler.items():
+        print_schedule(airport, scheduler.schedule)
 
-        for a, gate in schedule.schedule.departures:
-            print(f'\t\t{a.airplane.departure_time}', gate, a.airplane.name, a.airplane.route[0].name, '->', a.airplane.route[1].name)
-            if not a.airplane.name in visited:
-                visited.add(a.airplane.name)
-                total += a.airplane.people
-        print('\tArrivals')
-        for a, gate in schedule.schedule.arrivals:
-            print(f'\t\t{a.airplane.arrival_time}', gate, a.airplane.name, a.airplane.route[0].name, '->', a.airplane.route[1].name)
-            if not a.airplane.name in visited:
-                visited.add(a.airplane.name)
-                total += a.airplane.people
+    planes, total = scheduled_people(sch.schedule for sch in s.airport_scheduler.values())
 
-    print('\n')
-    bf_total = 0
-    bf_visited = set()
-    if args.COMPARE:
-        s = BruteForceScheduler(input, args.AIRPLANE_COUNT)
-        s.schedule()
-        for airport, schedule in s.airport_scheduler.items():
-            for a, gate in schedule.schedule.departures:
-                if not a.airplane.name in bf_visited:
-                    bf_visited.add(a.airplane.name)
-                    bf_total += a.airplane.people
-            for a, gate in schedule.schedule.arrivals:
-                if not a.airplane.name in bf_visited:
-                    bf_visited.add(a.airplane.name)
-                    bf_total += a.airplane.people
-    print('Seed =', args.SEED)
-    print('Scheduled airplanes', len(visited))
-    print('Total people:', total)
+    print('\n' + '=' * 50)
+    print(f'Seed:                {args.SEED}')
+    print(f'Flights:             {len(input.airplanes)}')
+    print(f'Gate share used:     {args.GATE_COUNT:g}')
+    print('Gates per airport (small / medium / large):')
+    for airport in input.airports:
+        print(f'   {airport.name}: {gate_summary(airport)}')
+    print(f'Scheduled airplanes: {planes}')
+    print(f'Total people:        {total}')
 
     if args.COMPARE:
-        print('OPT airplanes:', len(bf_visited))
-        print('OPT:', bf_total)
-        print('Approximation:', total / bf_total if bf_total else 'n/a (no flights)')
+        bf = BruteForceScheduler(input, args.AIRPLANE_COUNT)
+        bf.schedule()
+        bf_planes, bf_total = scheduled_people(r.schedule for r in bf.airport_scheduler.values())
+        print(f'OPT airplanes:       {bf_planes}')
+        print(f'OPT people:          {bf_total}')
+        print(f'Approximation:       {total / bf_total if bf_total else "n/a (no flights)"}')
