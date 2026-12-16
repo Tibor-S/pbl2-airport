@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>게이트 배정 간트 차트</title>
+<meta name="claude:search" content="공항 게이트 배정 결과를 보여 주는 간트 차트. 뇌우로 출발이 늦어졌을 때 게이트 배정 알고리즘이 다시 배정한 결과를 날씨 반영 전후로 비교함. 게이트마다 출발편과 도착편이 시간축 막대로 표시되고, 정해진 출발 시각, 지연, 게이트 변경, 배정 못 한 편이 구분됨. Gate assignment Gantt chart with weather delays.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17181a);--ink:light-dark(#17181a,#f1f1ee);--sub:light-dark(#575b60,#b0b3b5);--line:light-dark(#dcdedf,#36393c);--pale:light-dark(#f1f2f2,#222427);--sign:#ffd21f;
+--plan:light-dark(#3d6a80,#5b8ba3);--late:light-dark(#c2500a,#f08a3c);--move:light-dark(#6a45b8,#a68ae8);--lost:light-dark(#c01f2e,#f0606b);--on:light-dark(#fff,#101112);--storm:light-dark(#fbe3e4,#43262a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif;overflow-x:clip;word-break:keep-all}
+header,section{padding:clamp(22px,3.2vw,44px) max(16px,calc((100vw - 1180px)/2))}
+header{background:var(--bg);color:var(--ink);border-bottom:1px solid var(--line)}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.08;margin:0 0 10px}h2{font-size:22px;margin:0 0 8px}
+p{margin:0;max-width:70ch}header p+p{margin-top:8px;font-size:15px}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--ink);background:none;color:var(--ink);border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}:focus-visible{outline:3px solid var(--move);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px}
+.kpi div{background:var(--pale);border-radius:8px;padding:12px 14px}.kpi b{display:block;font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}.kpi span{font-size:14px;color:var(--sub)}
+.kpi div.hot b{color:var(--lost)}.kpi div.warm b{color:var(--late)}
+.wide{overflow-x:auto}.wide>*{min-width:700px}
+.row{display:grid;grid-template-columns:70px minmax(0,1fr);align-items:center;border-top:1px solid var(--line)}.row.x{border:0}.row>b{font-size:14px;font-weight:500}
+.trk{position:relative;height:38px}.ax{height:24px;font-size:13px;color:var(--sub)}.ax span{position:absolute}
+.trk button{position:absolute;top:5px;height:28px;min-height:0;padding:0 0 0 5px;border:0;border-radius:3px;color:var(--on);background:var(--c);font-size:13px;line-height:28px;text-align:left;overflow:hidden;white-space:nowrap}
+.trk .arr{background:var(--bg);color:var(--ink);border:2px solid var(--c);line-height:24px}
+.trk .hat{background:repeating-linear-gradient(135deg,var(--late) 0 5px,color-mix(in srgb,var(--late) 70%,var(--bg)) 5px 10px);padding-left:2px;border-radius:0 3px 3px 0}
+.trk .ghost{background:none;border:2px dashed var(--lost);color:var(--lost);line-height:24px}
+.st{position:absolute;top:0;bottom:0;background:var(--storm);left:30%;width:20%}
+.wx{position:absolute;top:3px;bottom:3px;width:calc(10% - 2px);display:grid;place-items:center;background:var(--pale);font-size:13px;border-radius:3px}.wx.s{background:var(--storm);color:var(--lost);font-weight:700}
+.tick{position:absolute;top:0;bottom:0;width:3px;margin-left:-1.5px;background:var(--ink);pointer-events:none;z-index:1}
+.dash{position:absolute;top:18px;height:0;border-top:2px dashed var(--late);pointer-events:none}
+output{display:block;min-height:52px;margin-top:12px;font-weight:500}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--sub);margin-top:6px}.key i{display:inline-block;width:14px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+section.pale{background:var(--pale)}ul{margin:0;padding-left:20px;max-width:78ch}li{margin:5px 0}code{font-size:14px}
+</style></head><body>
+<header><h1>게이트 배정 간트 차트</h1><p>2026년 12월 5일 인천공항. 뇌우로 출발 6편이 늦어지자, 팀 알고리즘이 게이트를 다시 배정했고 3편은 배정하지 못함.</p><p>인천 현지 시각 10~20시. 날씨는 실제 관측값, 항공편과 게이트 배정은 팀 저장소 코드로 만든 결과.</p></header>
+<section><div class="bar" id="modes"><button data-m="0" aria-pressed="false">날씨 반영 전</button><button data-m="1" aria-pressed="true">날씨 반영 후</button></div>
+<div class="kpi" id="kpi"></div>
+<div class="wide" tabindex="0" aria-label="간트 차트, 가로로 밀어 보기"><div id="gc"></div></div>
+<div class="key"><span><i style="background:var(--plan)"></i>출발편 (게이트에서 준비)</span><span><i style="border:2px solid var(--plan)"></i>도착편 (도착 후 정리)</span><span><i style="background:var(--ink);width:3px"></i>정해진 출발 시각</span><span><i class="hat" style="background:var(--late)"></i>늦어진 시간(분)</span><span><i style="background:var(--move)"></i>날씨 반영 전과 게이트가 다름</span><span><i style="border:2px dashed var(--lost)"></i>알고리즘이 배정하지 못한 편</span></div>
+<output id="go">막대를 누르면 편명, 노선, 승객 수, 바뀐 내용 표시</output></section>
+<section class="pale"><h2>만든 방법</h2><ul>
+<li>항공편: <code>simulation</code> 브랜치의 <code>sampling.py</code>로 만든 가상 250편 중 이 시간대 인천 출발·도착 31편. 뇌우의 영향이 잘 보이는 경우(seed 5)로 고름</li>
+<li>게이트: <code>gates.py</code>를 250편 규모로 줄인 10개(소형 3, 중형 5, 대형 2). 큰 게이트는 작은 비행기도 사용 가능</li>
+<li>게이트 점유: <code>build_input.py</code> 값. 출발 전 준비 60·90·120분, 도착 후 정리 30·45·60분(소형·중형·대형)</li>
+<li>배정: 팀 알고리즘 <code>LagrScheduler</code> 그대로. 승객 수가 많아지도록 8개 공항을 함께 배정하며, 양쪽 공항 모두에서 게이트를 잡은 편만 운항</li>
+<li>날씨 반영: 출발 공항의 12월 5일 METAR 관측값에 weather_rules.py 기본 규칙을 적용해 출발·도착 시각을 미룬 뒤 알고리즘을 다시 실행. 이 단계는 아직 팀 코드에 없음</li>
+<li>날씨 반영 후에는 알고리즘이 전체를 다시 배정하므로, 지연과 상관없는 편도 게이트가 바뀔 수 있음</li></ul></section>
+<script>
+{
+const DATA={"G":["SMALL","SMALL","SMALL","LARGE","LARGE","LARGE","LARGE","LARGE","SUPER","SUPER"],"wx":[[1,9994,7,["-RA"]],[2,5005,6,["-RA"]],[3,2993,5,["RA"]],[4,2494,8,["TSRA"]],[5,1996,10,["TSRA"]],[6,1400,11,["+RA"]],[7,2993,13,["RA"]],[8,3492,10,["RA"]],[9,2993,11,["-RA"]],[10,7001,6,["-RA"]]],"F":[["F044",true,"BKK","LARGE",289,63,-27,63,[8,-27,63],[8,-27,63],"ok",0,""],["F049",true,"LHR","LARGE",268,106,16,106,[5,16,106],[5,16,106],"ok",0,""],["F050",true,"SIN","LARGE",266,111,21,111,[6,21,111],[6,21,111],"ok",0,""],["F007",false,"SIN","LARGE",299,22,22,67,[4,22,67],[4,22,67],"ok",0,""],["F057",true,"LAX","LARGE",348,149,59,149,[3,59,149],[3,59,149],"ok",0,""],["F054",true,"KIX","SMALL",151,139,79,139,[0,79,139],[0,79,139],"ok",0,""],["F068",true,"DXB","LARGE",289,249,159,249,[3,159,249],null,"delay",111,"뇌우/스콜 TSRA"],["F075",true,"LHR","SUPER",416,283,163,283,[8,163,283],[8,240,360],"delay",77,"뇌우/스콜 TSRA"],["F042",false,"KIX","SMALL",171,178,178,208,[0,178,208],[0,178,208],"ok",0,""],["F070",true,"BKK","LARGE",330,268,178,268,[4,178,268],[7,270,360],"delay",92,"뇌우/스콜 TSRA"],["F081",true,"LAX","LARGE",270,299,209,299,[9,209,299],null,"delay",61,"뇌우/스콜 TSRA"],["F084",true,"SIN","LARGE",248,322,232,322,[7,232,322],[5,270,360],"delay",38,"뇌우/스콜 TSRA"],["F088",true,"DXB","LARGE",291,350,260,350,[5,260,350],null,"delay",10,"뇌우/스콜 TSRA"],["F055",false,"KIX","LARGE",253,265,265,310,[3,265,310],[3,265,310],"ok",0,""],["F031",false,"BKK","LARGE",262,284,284,329,[6,284,329],[4,284,329],"ok",0,""],["F097",true,"LAX","SUPER",415,413,293,413,[8,293,413],[9,293,413],"ok",0,""],["F094",true,"LHR","LARGE",327,402,312,402,[3,312,402],[3,312,402],"ok",0,""],["F095",true,"SIN","LARGE",276,406,316,406,[4,316,406],[6,316,406],"ok",0,""],["F029",false,"SIN","SMALL",164,351,351,381,[0,351,381],[0,351,381],"ok",0,""],["F066",false,"KIX","SMALL",140,353,353,383,[1,353,383],[1,353,383],"ok",0,""],["F019",false,"DXB","LARGE",285,419,419,464,[4,419,464],[4,419,464],"ok",0,""],["F043",false,"SIN","LARGE",296,424,424,469,[3,424,469],[3,424,469],"ok",0,""],["F085",false,"KIX","SMALL",176,447,447,477,[0,447,477],[0,447,477],"ok",0,""],["F119",true,"KIX","SMALL",160,526,466,526,[1,466,526],[1,466,526],"ok",0,""],["F028",false,"DXB","LARGE",254,479,479,524,[4,479,524],[4,479,524],"ok",0,""],["F051",false,"SIN","LARGE",338,486,486,531,[3,486,531],[3,486,531],"ok",0,""],["F130",true,"BKK","SUPER",415,628,508,628,[8,508,628],[8,508,628],"ok",0,""],["F065",false,"BKK","SMALL",162,510,510,540,[0,510,540],[0,510,540],"ok",0,""],["F129",true,"SIN","LARGE",282,626,536,626,[3,536,626],[3,536,626],"ok",0,""],["F127",true,"KIX","SMALL",160,620,560,620,[0,560,620],[0,560,620],"ok",0,""],["F087",false,"BKK","LARGE",302,645,645,690,[3,645,690],[3,645,690],"ok",0,""]]};
+const $=i=>document.getElementById(i),T0=600,T1=1200,K=540,pc=m=>(m-T0)/(T1-T0)*100+'%',hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const SZ={SMALL:'소형',LARGE:'중형',SUPER:'대형'},cnt={},G=DATA.G.map(s=>SZ[s]+' '+(cnt[s]=(cnt[s]||0)+1));
+const F=DATA.F.map(([id,dep,o,size,people,t,s0,e0,plan,real,st,dl,why])=>({id,dep,o,size,people,t:t+K,s0:s0+K,e0:e0+K,plan:plan&&[plan[0],plan[1]+K,plan[2]+K],real:real&&[real[0],real[1]+K,real[2]+K],st,dl,why,name:dep?'→'+o:o+'→'}));
+let mode=1,ask='';
+const wxk=a=>a.some(x=>x.includes('TS'))?'뇌우':a.includes('+RA')?'강한 비':a.includes('RA')?'비':a.includes('-RA')?'약한 비':'맑음';
+const btn=(f,a,z,cls,txt)=>{a=Math.max(a,T0);z=Math.min(z,T1);return z-a<3?'':`<button data-f="${f.id}" class="${cls}" aria-label="${f.id} ${f.name} ${hm(a)}부터 ${hm(z)}" style="left:${pc(a)};width:calc(${(z-a)/6}% - 1px);--c:${cls.includes('mv')?'var(--move)':'var(--plan)'}">${txt}</button>`};
+function draw(){
+ const rows=G.map(()=>''),lanes=[];
+ F.forEach(f=>{const a=mode?f.real:f.plan;
+  if(!a){if(!mode)return;const s=f.s0+(f.dl||0),e=f.e0+(f.dl||0);let i=lanes.findIndex(l=>l.end<=s);if(i<0){i=lanes.length;lanes.push({h:'',end:0})}lanes[i].end=e;lanes[i].h+=btn(f,s,e,'ghost',f.name);return}
+  const [g,s,e]=a,mv=mode&&f.plan&&f.plan[0]!==g,c=(f.dep?'':'arr')+(mv?' mv':'');
+  if(f.dep&&mode&&f.dl){const tk=f.t,cut=Math.max(s,Math.min(tk,e));rows[g]+=btn(f,s,cut,c,f.name)+btn(f,cut,e,'hat','+'+f.dl);if(tk<s&&tk>=T0)rows[g]+=`<span class="dash" style="left:${pc(tk)};width:calc(${(s-tk)/6}%)"></span>`}
+  else rows[g]+=btn(f,s,e,c,f.name);
+  if(f.dep&&f.t>=T0+3&&f.t<=T1)rows[g]+=`<span class="tick" style="left:${pc(f.t)}"></span>`});
+ const storm=mode?'<div class="st"></div>':'';
+ $('gc').innerHTML=`<div class="row x"><b></b><div class="trk ax">${DATA.wx.map(w=>`<span style="left:${pc(w[0]*60+K)}">${w[0]+9}시</span>`).join('')}</div></div><div class="row x"><b>날씨</b><div class="trk">${DATA.wx.map(w=>`<div class="wx ${wxk(w[3])==='뇌우'?'s':''}" title="${w[0]+9}시 시정 ${w[1]}m, 바람 ${w[2]}kt, ${w[3].join(' ')}" style="left:${pc(w[0]*60+K)}">${wxk(w[3])}</div>`).join('')}</div></div>`
+  +G.map((g,i)=>`<div class="row"><b>${g}</b><div class="trk">${storm}${rows[i]}</div></div>`).join('')
+  +(lanes.length?lanes:[{h:''}]).map((l,i)=>`<div class="row"${i?' style="border:0"':''}><b style="color:var(--lost)">${i?'':'배정 못 함'}</b><div class="trk">${storm}${l.h}</div></div>`).join('');
+ const late=F.filter(f=>f.dl&&f.real),lost=F.filter(f=>mode?!f.real:!f.plan),mv=F.filter(f=>f.plan&&f.real&&f.plan[0]!==f.real[0]);
+ $('kpi').innerHTML=mode?`<div class="warm"><b>${F.filter(f=>f.dl).length}편</b><span>뇌우로 출발 시각이 밀림</span></div><div><b>${late.reduce((s,f)=>s+f.dl,0)}분</b><span>늦게라도 출발한 ${late.length}편의 지연 합계</span></div><div class="hot"><b>${lost.length}편</b><span>알고리즘이 배정 못 함</span></div><div><b>${mv.length}편</b><span>게이트가 바뀜</span></div>`
+  :`<div><b>${F.length}편</b><span>이 시간대 인천 출발·도착</span></div><div><b>${F.filter(f=>f.plan).length}편</b><span>게이트 배정</span></div><div><b>${lost.length}편</b><span>배정 못 함</span></div><div><b>0분</b><span>날씨 지연</span></div>`;
+ document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.m===mode));detail()}
+function detail(){const f=F.find(x=>x.id===ask);if(!f){$('go').textContent='막대를 누르면 편명, 노선, 승객 수, 바뀐 내용 표시';return}
+ const a=mode?f.real:f.plan,b=f.plan;let t=`${f.id} ${f.dep?'인천 → '+f.o+' 출발':f.o+' → 인천 도착'}, ${SZ[f.size]} 기, 승객 ${f.people}명. ${f.dep?'정해진 출발':'도착'} ${hm(f.t)}`;
+ if(mode&&f.dl)t+=` → ${hm(f.t+f.dl)} (${f.why}로 ${f.dl}분 지연)`;
+ t+=a?`, ${G[a[0]]}`:'. 알고리즘이 게이트를 배정하지 못해 운항 못 함';
+ if(mode&&a&&b&&a[0]!==b[0])t+=` (반영 전 ${G[b[0]]})`;$('go').textContent=t+'.'}
+$('gc').onclick=e=>{const id=e.target.dataset.f;if(id){ask=id;detail()}};
+$('modes').onclick=e=>{const m=e.target.dataset.m;if(m!==undefined){mode=+m;draw()}};
+draw();
+}
+</script></body></html>
