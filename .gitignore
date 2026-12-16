@@ -1,2 +1,3 @@
 __pycache__/
-flights*.csvweather_cache/
+flights*.csv
+weather_cache/
