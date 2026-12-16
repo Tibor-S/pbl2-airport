@@ -1,2 +1,9 @@
 __pycache__/
 flights*.csv
+# weather data and simulation output
+weather_cache/
+*.tgz
+sim_*.csv
+experiments/*.csv
+experiments/*.json
+experiments/gantt.html

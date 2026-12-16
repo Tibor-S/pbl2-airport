@@ -55,6 +55,7 @@
 from __future__ import annotations
 
 import csv
+import http.client
 import io
 import math
 import re
@@ -349,7 +350,8 @@ def _fetch(url: str, tries: int = 6) -> str:
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504) or k == tries - 1:
                 raise
-        except urllib.error.URLError:
+        except (urllib.error.URLError, ConnectionError, TimeoutError, http.client.IncompleteRead):
+            # 받는 도중 연결이 끊겨도 (WinError 10054 등) 잠시 쉬고 다시 시도
             if k == tries - 1:
                 raise
         time.sleep(10 * (k + 1))     # 10, 20, 30 ... 초 쉬고 재시도

@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather gate simulation</title>
+<meta name="claude:search" content="Airport gate assignment Gantt chart under real weather, with daily delay and cancellation probabilities. Switch airport and day, planning method, and before or after weather; click a bar for flight details. Below, 41 days of delays, cancellations and passengers lost, shown as daily bars, a distribution and probability cards. Timeline, schedule chart.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#15171a);--ink:light-dark(#16181b,#eceef0);--mute:light-dark(#5b6168,#a3a9b0);--line:light-dark(#e4e6e9,#2c3036);--card:light-dark(#f2f3f4,#1f2226);--dep:light-dark(#4a6378,#7f9bb2);--late:#c2571f;--moved:light-dark(#6a45b5,#9b7ae0);--red:light-dark(#b3242b,#f0646b);--storm:light-dark(#f7e3e4,#3a2326);--slow:light-dark(#fbf0e2,#2f2a22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-inline:max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0 0 12px;font-weight:800;letter-spacing:-.02em}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.15;margin:0 0 6px;font-weight:800;letter-spacing:-.01em}
+p{margin:0 0 8px;max-width:70ch}
+.small{color:var(--mute);font-size:14px}
+button{font:inherit;cursor:pointer}
+.scroll{overflow-x:auto}
+:focus-visible{outline:3px solid var(--moved);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<header class="band" style="border-bottom:1px solid var(--line)"><div class="wrap">
+  <h1>Weather gate simulation</h1>
+  <p id="lead" style="font-size:17px"></p>
+  <p class="small">500 sampled flights (seed 0) · gates by the team's Lagrangian scheduler · real METAR weather · local time</p>
+</div></header>
+
+<style>
+.ctl{display:flex;flex-wrap:wrap;gap:10px 28px;margin-bottom:14px}
+.grp{display:flex;flex-direction:column;gap:6px}
+.grp b{font-size:14px;font-weight:500;color:var(--mute)}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button{min-height:44px;padding:8px 18px;border-radius:10px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);font-size:16px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.stats,.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;margin:14px 0 26px}
+.stat{background:var(--card);border-radius:12px;padding:16px 18px}
+.stat strong{display:block;font-size:clamp(28px,3.4vw,38px);line-height:1.1;font-weight:800}
+.stat span{display:block;color:var(--mute);font-size:15px}
+.stat.hot strong{color:var(--late)}.stat.bad strong{color:var(--red)}
+</style>
+<section class="band" style="padding-bottom:0"><div class="wrap">
+  <div class="ctl">
+    <div class="grp"><b>Airport · day</b><div class="seg" id="caseSeg"></div></div>
+    <div class="grp"><b>Plan</b><div class="seg" id="planSeg">
+      <button id="plan-B" data-v="B">Weather-blind</button>
+      <button id="plan-D" data-v="D">Weather-expected</button></div></div>
+    <div class="grp"><b>View</b><div class="seg" id="viewSeg">
+      <button id="view-before" data-v="before">Before weather</button>
+      <button id="view-after" data-v="after">After weather</button></div></div>
+  </div>
+  <p class="small" id="planNote"></p>
+  <div class="stats" id="stats"></div>
+</div></section>
+
+<style>
+.gwrap{overflow-x:auto;padding-bottom:6px}
+.gantt{min-width:760px;--lab:84px}
+.row{display:grid;grid-template-columns:var(--lab) minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line);min-height:52px}
+.row>.l{font-size:15px;font-weight:700;white-space:nowrap}
+.row.miss>.l{color:var(--red)}
+.track{position:relative;height:100%;min-height:52px}
+.axis{display:grid;grid-template-columns:var(--lab) minmax(0,1fr);height:30px}
+.axis .track{min-height:30px}
+.tick{position:absolute;top:4px;font-size:14px;color:var(--mute);transform:translateX(-2px)}
+.wx{display:grid;gap:3px;padding:6px 0}
+.wx div{background:var(--card);border-radius:6px;text-align:center;font-size:13px;padding:8px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wx .closed{background:var(--storm);color:var(--red);font-weight:700}
+.wx .slow{background:var(--slow)}
+.shade{position:absolute;top:0;bottom:0;background:var(--storm);opacity:.75;pointer-events:none}
+.bar{position:absolute;top:9px;height:34px;border-radius:5px;font-size:14px;line-height:30px;padding:0 6px;white-space:nowrap;overflow:hidden;border:2px solid transparent;color:#fff;background:var(--dep);text-align:left}
+.bar.arr{background:var(--bg);color:var(--ink);border-color:var(--dep)}
+.bar.moved{background:var(--moved);border-color:var(--moved)}
+.bar.arr.moved{background:var(--bg);color:var(--ink);border-color:var(--moved)}
+.bar.miss{background:transparent;color:var(--red);border:2px dashed var(--red)}
+.bar.sel{box-shadow:0 0 0 3px var(--ink)}
+.lateseg{position:absolute;top:9px;height:34px;border-radius:0 5px 5px 0;color:#fff;font-size:13px;font-weight:700;line-height:34px;padding-left:4px;white-space:nowrap;overflow:hidden;pointer-events:none;background:repeating-linear-gradient(135deg,var(--late) 0 7px,#d98454 7px 13px)}
+.due{position:absolute;top:4px;bottom:4px;width:3px;background:var(--ink);border-radius:2px;pointer-events:none}
+.legend{display:flex;flex-wrap:wrap;gap:8px 22px;margin:14px 0 6px;font-size:14px;color:var(--mute)}
+.legend i{display:inline-block;width:16px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:6px}
+#detail{min-height:52px;margin:14px 0 0;padding:14px 16px;background:var(--card);border-radius:12px;font-size:15px}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+  <div class="gwrap"><div class="gantt" id="gantt"></div></div>
+  <div class="legend">
+    <span><i style="background:var(--dep)"></i>Departure (at gate)</span>
+    <span><i style="border:2px solid var(--dep)"></i>Arrival (turnaround)</span>
+    <span><i style="width:3px;background:var(--ink)"></i>Scheduled departure</span>
+    <span><i style="background:repeating-linear-gradient(135deg,var(--late) 0 4px,#d98454 4px 7px)"></i>Delay (min)</span>
+    <span><i style="background:var(--moved)"></i>Gate changed</span>
+    <span><i style="border:2px dashed var(--red)"></i>Cancelled or unplanned</span>
+  </div>
+  <div id="detail">Click a bar for flight details.</div>
+</div></section>
+
+<style>
+.daily{border-top:1px solid var(--line)}
+.h3{font-size:18px;font-weight:700;margin:28px 0 4px}
+.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2px;align-items:end;height:220px;border-bottom:1px solid var(--ink);position:relative}
+.col{height:100%;display:flex;flex-direction:column;justify-content:flex-end;background:none;border:0;padding:0;cursor:pointer}
+.col i{display:block;background:var(--late);border-radius:3px 3px 0 0}
+.col b{display:block;background:var(--red);height:12px;border-radius:3px;margin-bottom:2px}
+.col[aria-pressed=true] i{background:var(--ink)}
+.ref{position:absolute;left:0;right:0;border-top:2px dashed var(--mute);pointer-events:none}
+.ref span{position:absolute;right:0;top:-22px;font-size:13px;color:var(--mute);background:var(--bg);padding:0 4px}
+.dates{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:2px;font-size:13px;color:var(--mute);height:20px}
+.dates span{white-space:nowrap;overflow:visible}
+#dayInfo{margin-top:12px;padding:14px 16px;background:var(--card);border-radius:12px;font-size:15px;min-height:52px}
+.hist{display:grid;gap:8px;margin-top:10px}
+.hr{display:grid;grid-template-columns:minmax(0,130px) minmax(0,1fr) 104px;gap:12px;align-items:center;font-size:15px}
+.hr div{height:22px;background:var(--late);border-radius:4px}
+.hr em{font-style:normal;font-weight:700;text-align:right;white-space:nowrap}
+.prob{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:14px;margin-top:10px}
+.pc{border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.pc strong{font-size:30px;font-weight:800;line-height:1.1}
+.pc p{margin:4px 0 0;color:var(--mute);font-size:15px}
+.dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:10px}
+.dots i{width:12px;height:12px;border-radius:50%;background:var(--line)}
+.dots i.r{background:var(--red)}
+table.cx{border-collapse:collapse;width:100%;font-size:15px;margin-top:10px}
+.cx th,.cx td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.cx th{color:var(--mute);font-weight:500}
+@media(max-width:600px){.hr{grid-template-columns:minmax(0,86px) minmax(0,1fr) 88px;font-size:14px}}
+</style>
+<section class="band daily"><div class="wrap">
+  <h2 id="dailyTitle"></h2>
+  <p class="small">Weather-blind plan, run in each cached day of real weather. Delayed = arrival more than 15 min late. Cancelled = over 3 h late or diverted.</p>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="h3">Delayed and cancelled flights by day</div>
+  <p class="small">Orange: delayed. Red: cancelled. Click a day.</p>
+  <div class="scroll"><div style="min-width:560px">
+    <div class="cols" id="cols"></div>
+    <div class="dates" id="dates"></div>
+  </div></div>
+  <div id="dayInfo"></div>
+
+  <div class="h3">How many flights are delayed on a given day</div>
+  <div class="hist" id="hist"></div>
+
+  <div class="h3">Probabilities</div>
+  <div class="prob" id="prob"></div>
+
+  <div class="h3">Days with cancellations</div>
+  <div class="scroll"><table class="cx"><thead><tr><th>Day</th><th>Cancelled</th><th>Passengers lost</th><th>Passengers arrived</th><th>Cause</th></tr></thead><tbody id="cxBody"></tbody></table></div>
+</div></section>
+
+<style>
+.cmp{border-top:1px solid var(--line)}
+.bars{display:grid;gap:18px;margin-top:18px}
+.metric{display:grid;grid-template-columns:minmax(0,170px) minmax(0,1fr);gap:6px 18px;align-items:center}
+.metric>span{font-size:15px;font-weight:500}
+.pair{display:grid;gap:5px}
+.pr{display:grid;grid-template-columns:minmax(0,1fr) 96px;align-items:center;gap:10px;font-size:14px}
+.pr div{height:20px;border-radius:4px}
+.pr em{font-style:normal;font-weight:700;text-align:right;white-space:nowrap}
+.kB{background:var(--dep)}.kD{background:var(--moved)}
+@media(max-width:600px){.metric{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band cmp" id="cmp"><div class="wrap">
+  <h2 id="cmpTitle"></h2>
+  <p class="small" id="cmpNote"></p>
+  <div class="legend"><span><i class="kB"></i>Weather-blind</span><span><i class="kD"></i>Weather-expected</span></div>
+  <div class="bars" id="avg"></div>
+</div></section>
+
+<script>
+{
+const DATA = __DATA__;
+const DAILY = __DAILY__;
+const st = {c: 0, plan: "B", view: "after", sel: null};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const fmt = v => Number(v).toLocaleString("en-US");
+const pct = (v, d = 1) => (v * 100).toFixed(d) + "%";
+const SPAN = c => (c.local_end - c.local_start) * 60;
+const X = (m, c) => Math.max(0, Math.min(100, m / SPAN(c) * 100));
+const clock = (m, c) => { let t = Math.round(c.local_start * 60 + m); t = ((t % 1440) + 1440) % 1440; return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
+const label = b => b.kind === "dep" ? "→" + b.other : b.other + "→";
+const moved = b => b.gate !== undefined && b.gate !== b.plan_gate;
+
+$("caseSeg").innerHTML = DATA.cases.map((c, i) => `<button id="case-${i}" data-v="${i}">${esc(c.short)}</button>`).join("");
+
+function stats(c, S) {
+  const bars = S.bars, after = st.view === "after";
+  if (!after) {
+    const ok = bars.filter(b => b.status !== "NOT_PLANNED").length;
+    return [[bars.length, "Flights in this window"], [ok, "Given a gate"], [bars.length - ok, "Not planned", bars.length - ok ? "bad" : ""], ["0 min", "Weather delay"]];
+  }
+  const deps = bars.filter(b => b.kind === "dep" && (b.delay || 0) > 0);
+  const lost = bars.filter(b => b.status === "CANCELLED" || b.status === "DIVERTED").length;
+  const wait = bars.filter(b => /waited/.test(b.reason || "") && b.reason.includes("gate at " + c.airport)).length;
+  return [[deps.length, "Departures delayed", "hot"], [fmt(deps.reduce((a, b) => a + b.delay, 0)) + " min", "Total departure delay"], [bars.filter(moved).length, "Gate changed"], [wait, "Waited for a gate"], [lost, "Cancelled", lost ? "bad" : ""]];
+}
+
+function render() {
+  const c = DATA.cases[st.c], S = c[st.plan], after = st.view === "after";
+  for (const [seg, v] of [["caseSeg", String(st.c)], ["planSeg", st.plan], ["viewSeg", st.view]])
+    for (const b of $(seg).querySelectorAll("button")) b.setAttribute("aria-pressed", b.dataset.v === v);
+  const closed = c.weather.filter(w => w.closed);
+  $("lead").textContent = `${c.title}. ${closed.length ? `Closed ${closed[0].hour}:00–${closed[closed.length - 1].hour + 1}:00 by ${closed[0].label.toLowerCase()}.` : ""} Same flights, two plans, run in the real weather.`;
+  $("planNote").textContent = st.plan === "B"
+    ? "Weather-blind: gates chosen by passenger count only."
+    : "Weather-expected: weight = passengers × (1 − cancel probability), gate time + expected delay, both from other days' weather.";
+  $("stats").innerHTML = stats(c, S).map(([n, t, k]) => `<div class="stat ${k || ""}"><strong>${esc(n)}</strong><span>${esc(t)}</span></div>`).join("");
+
+  const H = c.weather.length;
+  let h = `<div class="axis"><div></div><div class="track">${c.weather.map((w, i) => `<span class="tick" style="left:${i / H * 100}%">${String(w.hour % 24).padStart(2, "0")}:00</span>`).join("")}</div></div>`;
+  h += `<div class="row"><div class="l">Weather</div><div class="wx" style="grid-template-columns:repeat(${H},minmax(0,1fr))">${c.weather.map(w => `<div class="${w.closed ? "closed" : w.slow ? "slow" : ""}" title="${esc(w.label + (w.reasons.length ? " · " + w.reasons.join(", ") : ""))}">${esc(w.label)}</div>`).join("")}</div></div>`;
+  const shade = after ? c.weather.map((w, i) => w.closed ? `<div class="shade" style="left:${i / H * 100}%;width:${100 / H}%"></div>` : "").join("") : "";
+
+  const placed = S.bars.filter(b => after ? b.act : b.status !== "NOT_PLANNED");
+  const miss = S.bars.filter(b => after ? !b.act : b.status === "NOT_PLANNED");
+  const bar = b => {
+    const i = S.bars.indexOf(b), [s, e] = after ? b.act : b.plan, L = X(s, c), R = X(e, c);
+    if (R <= 0 || L >= 100) return "";
+    const due = b.kind === "dep" ? X(b.plan[1], c) : null;
+    const late = after && b.kind === "dep" && (b.delay || 0) > 0 && e > b.plan[1];
+    const end = late ? Math.max(L, Math.min(R, due)) : R;
+    const txt = label(b) + (after && b.kind === "arr" && b.delay > 0 ? ` +${b.delay}` : "");
+    let o = `<button class="bar ${b.kind} ${after && moved(b) ? "moved" : ""} ${st.sel === i ? "sel" : ""}" data-i="${i}" style="left:${L}%;width:${Math.max(.6, end - L)}%" aria-label="${esc(b.flight + " " + label(b))}">${esc(txt)}</button>`;
+    if (late && R > end) o += `<div class="lateseg" style="left:${end}%;width:${R - end}%">${R - end >= 2.8 ? "+" + b.delay : ""}</div>`;
+    if (due !== null && due > 0 && due < 100) o += `<div class="due" style="left:calc(${due}% - 1px)"></div>`;
+    return o;
+  };
+  for (const g of S.gates)
+    h += `<div class="row"><div class="l">${esc(g.label)}</div><div class="track">${shade}${placed.filter(b => (after ? b.gate : b.plan_gate) === g.id).map(bar).join("")}</div></div>`;
+  const tag = after ? "Cancelled" : "Not planned";
+  h += miss.length ? miss.map((b, k) => { const i = S.bars.indexOf(b), L = X(b.plan[0], c), R = X(b.plan[1], c);
+      return `<div class="row miss"><div class="l">${k ? "" : tag}</div><div class="track">${shade}<button class="bar miss ${st.sel === i ? "sel" : ""}" data-i="${i}" style="left:${L}%;width:${Math.max(.6, R - L)}%">${esc(label(b))}</button></div></div>`; }).join("")
+    : `<div class="row miss"><div class="l">${tag}</div><div class="track"></div></div>`;
+  $("gantt").innerHTML = h;
+  detail();
+}
+
+function detail() {
+  const c = DATA.cases[st.c], S = c[st.plan], b = S.bars[st.sel];
+  if (!b) { $("detail").textContent = "Click a bar for flight details."; return; }
+  const g = id => (S.gates[id] || {}).label || "–";
+  let t = `<b>${esc(b.flight)}</b> ${esc(b.kind === "dep" ? `${c.airport} → ${b.other}` : `${b.other} → ${c.airport}`)} · ${esc(b.aircraft)} aircraft · ${fmt(b.people)} passengers. `;
+  t += `Scheduled ${b.kind === "dep" ? "departure" : "arrival"} ${clock(b.kind === "dep" ? b.plan[1] : b.plan[0], c)}, gate ${esc(g(b.plan_gate))}.`;
+  if (b.status === "NOT_PLANNED") t += " Not given a gate in this plan.";
+  else if (st.view === "after") {
+    if (b.act) t += ` Actual ${clock(b.kind === "dep" ? b.act[1] : b.act[0], c)} (+${b.delay} min), gate ${esc(g(b.gate))}${moved(b) ? " (changed)" : ""}.`;
+    else t += b.status === "DIVERTED" ? " Diverted." : " Cancelled.";
+    if (b.reason) t += ` <span class="small">${esc(b.reason)}</span>`;
+  }
+  if (st.plan === "D" && b.exp) t += ` <span class="small">Planned with: cancel ${(b.exp.p_loss * 100).toFixed(1)}%, delay ${b.exp.dep} / ${b.exp.arr} min.</span>`;
+  $("detail").innerHTML = t;
+}
+
+function daily() {
+  const D = DAILY.days, N = D.length, n = D[0].n, plan = D[0].pax;
+  const sum = k => D.reduce((a, x) => a + x[k], 0);
+  const late = sum("late") / N, cx = sum("cx") / N, lost = (sum("pax") - sum("got")) / N, fd = sum("n");
+  const pL = sum("late") / fd, p60 = sum("late60") / fd, pC = sum("cx") / fd;
+  const cxDays = D.filter(x => x.cx > 0), big = D.filter(x => x.late / x.n >= .1);
+  const why = x => x.why.map(w => w.replace(" closed", " closed")).join(", ");
+  $("dailyTitle").textContent = `${n} flights a day: ${late.toFixed(0)} delayed (${pct(late / n)}), cancellations on only ${cxDays.length} of ${N} days`;
+  $("kpis").innerHTML = [[n, `Flights a day (of ${DAILY.sampled} sampled)`, ""], [late.toFixed(1), `Delayed a day (${pct(late / n)})`, "hot"], [cx.toFixed(2), `Cancelled a day (${pct(cx / n, 2)})`, "bad"], [Math.round(lost), `Passengers lost a day (${pct(lost / plan, 2)} of ${fmt(plan)})`, ""]]
+    .map(([a, b, k]) => `<div class="stat ${k}"><strong>${esc(a)}</strong><span>${esc(b)}</span></div>`).join("");
+
+  const max = Math.max(...D.map(x => x.late)) || 1;
+  $("cols").style.setProperty("--n", N); $("dates").style.setProperty("--n", N);
+  $("cols").innerHTML = D.map((x, i) => `<button class="col" id="day-${i}" data-i="${i}" aria-pressed="false" aria-label="${x.d}: ${x.late} delayed, ${x.cx} cancelled">${x.cx ? "<b></b>" : ""}<i style="height:${Math.max(1, x.late / max * (x.cx ? 88 : 100))}%"></i></button>`).join("")
+    + `<div class="ref" style="bottom:${late / max * 100}%"><span>Mean ${late.toFixed(1)}</span></div>`;
+  const md = s => { const [y, m, d] = s.split("-"); return `${+d} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][m - 1]}`; };
+  $("dates").innerHTML = D.map((x, i) => `<span>${i % 7 === 0 ? md(x.d) : ""}</span>`).join("");
+  const info = i => {
+    const x = D[i];
+    for (const b of $("cols").querySelectorAll(".col")) b.setAttribute("aria-pressed", b.dataset.i == i);
+    $("dayInfo").innerHTML = `<b>${md(x.d)}</b> · ${x.n} flights · <b>${x.late} delayed (${pct(x.late / x.n)})</b>, ${x.late60} over 1 h · <b>${x.cx} cancelled</b> · ${fmt(x.got)} of ${fmt(x.pax)} passengers arrived${x.pax - x.got ? ` (−${fmt(x.pax - x.got)})` : ""}, ${fmt(x.latep)} late${x.why.length ? " · cause: " + esc(why(x)) : ""}`;
+  };
+  $("cols").addEventListener("click", e => { const b = e.target.closest(".col"); if (b) info(+b.dataset.i); });
+  info(D.reduce((m, x, i) => x.late > D[m].late ? i : m, 0));
+
+  const bins = [[0, 9], [10, 19], [20, 29], [30, 39], [40, 49], [50, 59], [60, 79]];
+  const cnt = bins.map(([a, b]) => D.filter(x => x.late >= a && x.late <= b).length), cm = Math.max(...cnt);
+  $("hist").innerHTML = bins.map(([a, b], k) => `<div class="hr"><span>${a}–${b} delayed</span><div style="width:${Math.max(1, cnt[k] / cm * 100)}%"></div><em>${pct(cnt[k] / N, 0)} (${cnt[k]} days)</em></div>`).join("");
+
+  $("prob").innerHTML = [
+    [pct(pL), "A flight is delayed", `1 in ${Math.round(1 / pL)}`],
+    [pct(p60, 2), "A flight is over 1 h late", `1 in ${Math.round(1 / p60)}`],
+    [pct(pC, 3), "A flight is cancelled", `1 in ${fmt(Math.round(1 / pC))} (${sum("cx")} in ${N} days)`],
+    [pct(cxDays.length / N, 0), "A day has any cancellation", `${cxDays.length} of ${N} days`, D.map(x => x.cx > 0)],
+    [pct(big.length / N, 0), "A day has 10%+ flights delayed", `${big.length} of ${N} days`, D.map(x => x.late / x.n >= .1)]
+  ].map(([v, t, s, dots]) => `<div class="pc"><strong>${esc(v)}</strong><p>${esc(t)}<br>${esc(s)}</p>${dots ? `<div class="dots">${dots.map(r => `<i class="${r ? "r" : ""}"></i>`).join("")}</div>` : ""}</div>`).join("");
+
+  $("cxBody").innerHTML = cxDays.map(x => `<tr><td>${md(x.d)}</td><td>${x.cx}</td><td>${fmt(x.pax - x.got)} (${pct((x.pax - x.got) / x.pax, 2)})</td><td>${fmt(x.got)}</td><td>${esc(why(x))}</td></tr>`).join("");
+}
+
+function avg() {
+  const A = DATA.compare;
+  if (!A) { $("cmp").hidden = true; return; }
+  const b = A.blind, d = A.expected, more = b.delivered >= d.delivered;
+  $("cmpTitle").textContent = more ? "The weather-blind plan delivered more passengers" : "The weather-expected plan delivered more passengers";
+  $("cmpNote").textContent = `Daily averages over ${A.days} days (mode: ${A.mode}). Expected plan: ${(d.flights - b.flights).toFixed(1)} flights, ${Math.round(d.delivered - b.delivered).toLocaleString("en-US")} passengers, ${(d.gate_waits - b.gate_waits).toFixed(1)} gate waits a day vs blind.`;
+  const lo = {flights: Math.floor(Math.min(b.flights, d.flights) * .97), delivered: Math.floor(Math.min(b.delivered, d.delivered) * .99)};
+  const rows = [["Flights planned", "flights", v => v.toFixed(1)], ["Passengers arrived", "delivered", v => fmt(Math.round(v))], ["Gate changed", "gate_changed", v => v.toFixed(1)], ["Waited for a gate", "gate_waits", v => v.toFixed(1)], ["Departure delay", "dep_delay", v => v.toFixed(1) + " min"], ["Cancelled", "cancelled", v => v.toFixed(2)]];
+  $("avg").innerHTML = rows.map(([name, k, f]) => {
+    const x = b[k], y = d[k], mx = Math.max(x, y) || 1, l = lo[k] || 0, w = v => Math.max(2, (v - l) / ((mx - l) || 1) * 100);
+    return `<div class="metric"><span>${esc(name)}</span><div class="pair"><div class="pr"><div class="kB" style="width:${w(x)}%"></div><em>${f(x)}</em></div><div class="pr"><div class="kD" style="width:${w(y)}%"></div><em>${f(y)}</em></div></div></div>`;
+  }).join("") + `<p class="small">Flight and passenger bars start at ${fmt(lo.flights)} and ${fmt(lo.delivered)}.</p>`;
+}
+
+$("caseSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { st.c = +b.dataset.v; st.sel = null; render(); } });
+$("planSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { st.plan = b.dataset.v; st.sel = null; render(); } });
+$("viewSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { st.view = b.dataset.v; render(); } });
+$("gantt").addEventListener("click", e => { const b = e.target.closest("button.bar"); if (b) { st.sel = +b.dataset.i; render(); } });
+render(); daily(); avg();
+}
+</script>
+</body>
+</html>
